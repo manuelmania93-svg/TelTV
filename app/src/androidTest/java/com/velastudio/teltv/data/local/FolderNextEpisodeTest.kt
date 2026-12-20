@@ -28,7 +28,8 @@ class FolderNextEpisodeTest {
     ).build()
 
     @Test fun usesPostOrderInsteadOfTitleMatchOrBrowsePosition() = runBlocking {
-        database().use { db ->
+        val db = database()
+        try {
             val dao = db.videoIndexDao()
             val current = row(topic, 100, 4, "Yu-Gi-Oh! [Duel Monsters] S01E01")
             val immediate = row(topic, 110, 2, "The next video")
@@ -39,11 +40,14 @@ class FolderNextEpisodeTest {
             val noRefresh: suspend (Long) -> Unit = { error("Cached successor must not refresh") }
             assertEquals(immediate, findNextFolderEpisode(current, dao, noRefresh))
             assertEquals(titleMatch, findNextFolderEpisode(immediate, dao, noRefresh))
+        } finally {
+            db.close()
         }
     }
 
     @Test fun refreshesOnlyTheCurrentTopicAndStopsAtItsEnd() = runBlocking {
-        database().use { db ->
+        val db = database()
+        try {
             val dao = db.videoIndexDao()
             val current = row(topic, 100, 1, "Yu-Gi-Oh! S01E01")
             val newPost = row(topic, 110, 0, "A newer post")
@@ -56,6 +60,8 @@ class FolderNextEpisodeTest {
             assertEquals(listOf(topic), refreshes)
             assertNull(findNextFolderEpisode(newPost, dao) { scope -> refreshes.add(scope) })
             assertEquals(listOf(topic, topic), refreshes)
+        } finally {
+            db.close()
         }
     }
 }
