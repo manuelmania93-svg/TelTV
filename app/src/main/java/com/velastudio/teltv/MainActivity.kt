@@ -858,29 +858,28 @@ class MainActivity : ComponentActivity() {
                             isResolving = false
                         }
 
-                        var nextEntity by remember { mutableStateOf<com.velastudio.teltv.data.local.VideoIndexEntity?>(null) }
-                        var prevEntity by remember { mutableStateOf<com.velastudio.teltv.data.local.VideoIndexEntity?>(null) }
-                        LaunchedEffect(currentMediaId, playlistId) {
+                        val adjacencyMediaId = currentMediaId
+                        var nextEntity by remember(adjacencyMediaId, playlistId) {
+                            mutableStateOf<com.velastudio.teltv.data.local.VideoIndexEntity?>(null)
+                        }
+                        var prevEntity by remember(adjacencyMediaId, playlistId) {
+                            mutableStateOf<com.velastudio.teltv.data.local.VideoIndexEntity?>(null)
+                        }
+                        LaunchedEffect(adjacencyMediaId, playlistId) {
                             val dao = app.database.videoIndexDao()
-                            val cur = dao.getByMediaId(currentMediaId)
-                            val playlistItems = if (playlistId != null) app.database.playlistDao().getItems(playlistId) else emptyList()
-                            val curPos = playlistItems.firstOrNull { it.mediaId == currentMediaId }?.position ?: -1
                             if (playlistId != null) {
-                                nextEntity = app.database.playlistDao().nextItem(playlistId, curPos)?.let { dao.getByMediaId(it.mediaId) }
-                                prevEntity = app.database.playlistDao().previousItem(playlistId, curPos)?.let { dao.getByMediaId(it.mediaId) }
-                            } else if (cur != null) {
-                                // Matching runs on Dispatchers.Default inside the matcher; one channel snapshot for both directions.
-                                var adjacent = com.velastudio.teltv.util.HybridEpisodeMatcher.findAdjacent(cur, dao)
-                                if (adjacent.next == null) {
-                                    // Next episode might be on the next Telegram batch; prefetch into Room and retry
-                                    runCatching { app.channelVideoRepository.ensureNextPage(cur.chatId) }
-                                    adjacent = com.velastudio.teltv.util.HybridEpisodeMatcher.findAdjacent(cur, dao)
-                                }
-                                nextEntity = adjacent.next
-                                prevEntity = adjacent.previous
+                                val playlistDao = app.database.playlistDao()
+                                val curPos = playlistDao.getItems(playlistId)
+                                    .firstOrNull { it.mediaId == adjacencyMediaId }?.position ?: -1
+                                nextEntity = playlistDao.nextItem(playlistId, curPos)?.let { dao.getByMediaId(it.mediaId) }
+                                prevEntity = playlistDao.previousItem(playlistId, curPos)?.let { dao.getByMediaId(it.mediaId) }
                             } else {
-                                nextEntity = null
-                                prevEntity = null
+                                val cur = dao.getByMediaId(adjacencyMediaId) ?: return@LaunchedEffect
+                                nextEntity = com.velastudio.teltv.util.findNextFolderEpisode(
+                                    cur, dao, app.channelVideoRepository::refreshNewest,
+                                )
+                                // Previous retains its existing behavior; only forward playback changes.
+                                prevEntity = com.velastudio.teltv.util.HybridEpisodeMatcher.findPrevious(cur, dao)
                             }
                         }
 
@@ -892,6 +891,8 @@ class MainActivity : ComponentActivity() {
                         }
                         val playbackMediaId = resolvedPlaybackId
                         val playbackTitle = resolvedPlaybackTitle
+                        val nextForPlayback = nextEntity.takeIf { playbackMediaId == adjacencyMediaId }
+                        val previousForPlayback = prevEntity.takeIf { playbackMediaId == adjacencyMediaId }
                         val searchTitle = if (finalShowName != null && !title.contains(finalShowName ?: "", ignoreCase = true)) "$finalShowName $title" else title
 
                         if (isResolving) {
@@ -911,20 +912,24 @@ class MainActivity : ComponentActivity() {
                             title = searchTitle,
                             showName = finalShowName,
                             resumePositionMs = resumeMs,
-                            nextTitle = nextEntity?.title,
+                            nextTitle = nextForPlayback?.title,
                             autoPlayByDefault = false,
                             syncKey = playbackMediaId,
                             favoriteMediaId = playbackMediaId,
-                            onPlayPrevious = prevEntity?.let { prev ->
+                            onPlayPrevious = previousForPlayback?.let { prev ->
                                 {
-                                    arrivedViaTransition = true
-                                    currentMediaId = prev.mediaId
+                                    if (currentMediaId == adjacencyMediaId) {
+                                        arrivedViaTransition = true
+                                        currentMediaId = prev.mediaId
+                                    }
                                 }
                             },
-                            onPlayNext = nextEntity?.let { next ->
+                            onPlayNext = nextForPlayback?.let { next ->
                                 {
-                                    arrivedViaTransition = true
-                                    currentMediaId = next.mediaId
+                                    if (currentMediaId == adjacencyMediaId) {
+                                        arrivedViaTransition = true
+                                        currentMediaId = next.mediaId
+                                    }
                                 }
                             },
                             onPositionUpdate = { positionMs, durationMs ->
