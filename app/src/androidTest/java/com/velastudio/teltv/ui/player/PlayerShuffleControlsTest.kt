@@ -11,10 +11,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -40,11 +43,15 @@ class PlayerShuffleControlsTest {
         nextButton.assertIsDisplayed().performSemanticsAction(SemanticsActions.RequestFocus) { it() }
         nextButton.press(Key.DirectionRight)
         shuffleOff.assertIsDisplayed().assertIsFocused()
+        assertUnclipped("Shuffle: OFF")
+        assertUnclipped("Autoplay: ON")
         capture("player-shuffle-off.png")
         shuffleOff.press(Key.DirectionCenter)
         shuffleOn.assertIsDisplayed().assertIsFocused()
         shuffleOn.press(Key.DirectionRight)
         autoplay.assertIsDisplayed().assertIsFocused()
+        assertUnclipped("Shuffle: ON")
+        assertUnclipped("Autoplay: ON")
         capture("player-shuffle-on.png")
         autoplay.press(Key.DirectionLeft)
         shuffleOn.assertIsFocused().press(Key.DirectionCenter)
@@ -63,6 +70,15 @@ class PlayerShuffleControlsTest {
     }
 
     private fun SemanticsNodeInteraction.press(key: Key) = performKeyInput { keyDown(key); keyUp(key) }
+
+    private fun assertUnclipped(label: String) {
+        compose.onNodeWithText(label, useUnmergedTree = true)
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { getResults ->
+                val results = mutableListOf<TextLayoutResult>()
+                assertTrue("No text layout for $label", getResults(results))
+                assertFalse("Clipped control label: $label", results.single().hasVisualOverflow)
+            }
+    }
 
     private fun capture(filename: String) {
         compose.waitForIdle()

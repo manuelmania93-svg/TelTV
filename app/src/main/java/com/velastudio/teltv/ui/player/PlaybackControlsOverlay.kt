@@ -81,9 +81,18 @@ fun PlaybackControlsOverlay(
     // Leave room for two matching toggle pills on phones and smaller landscape emulators.
     val screenWidth = LocalConfiguration.current.screenWidthDp
     val compactTransport = onToggleShuffle != null && screenWidth < 800
-    val sidePadding = if (compactTransport) 20.dp else 48.dp
-    val transportGap = if (onToggleShuffle == null) 32.dp else
-        ((screenWidth - (if (compactTransport) 550 else 680)) / 6).coerceIn(6, 32).dp
+    val tightTransport = compactTransport && screenWidth < 600
+    val sidePadding = when {
+        tightTransport -> 10.dp
+        compactTransport -> 20.dp
+        else -> 48.dp
+    }
+    val transportGap = when {
+        onToggleShuffle == null -> 32.dp
+        tightTransport -> 4.dp
+        compactTransport -> ((screenWidth - 610) / 6).coerceIn(4, 26).dp
+        else -> ((screenWidth - 680) / 6).coerceIn(6, 32).dp
+    }
 
     AnimatedVisibility(visible = visible, enter = fadeIn(), exit = fadeOut()) {
         Box(
@@ -165,6 +174,7 @@ fun PlaybackControlsOverlay(
                         ControlButton(
                             icon = Icons.Filled.SkipPrevious,
                             contentDescription = "Previous Episode",
+                            compact = tightTransport,
                             onClick = onPlayPrevious
                         )
                         Spacer(Modifier.width(transportGap))
@@ -177,6 +187,7 @@ fun PlaybackControlsOverlay(
                             else -> Icons.Filled.Replay5
                         },
                         contentDescription = "Skip back ${com.velastudio.teltv.player.SeekSteps.label(skipIncrementMs)}",
+                        compact = tightTransport,
                         onClick = onSkipBack
                     )
                     Spacer(Modifier.width(transportGap))
@@ -185,6 +196,7 @@ fun PlaybackControlsOverlay(
                         contentDescription = if (isPlaying) "Pause" else "Play",
                         onClick = onPlayPause,
                         large = true,
+                        compact = tightTransport,
                         modifier = playPauseModifier
                     )
                     Spacer(Modifier.width(transportGap))
@@ -196,6 +208,7 @@ fun PlaybackControlsOverlay(
                             else -> Icons.Filled.Forward5
                         },
                         contentDescription = "Skip forward ${com.velastudio.teltv.player.SeekSteps.label(skipIncrementMs)}",
+                        compact = tightTransport,
                         onClick = onSkipForward
                     )
                     if (onPlayNext != null) {
@@ -203,6 +216,7 @@ fun PlaybackControlsOverlay(
                         ControlButton(
                             icon = Icons.Filled.SkipNext,
                             contentDescription = "Next Episode",
+                            compact = tightTransport,
                             onClick = onPlayNext
                         )
                     }
@@ -234,6 +248,7 @@ private fun TransportTogglePill(
 ) {
     Button(
         onClick = onClick,
+        modifier = if (compact) Modifier.widthIn(min = 124.dp) else Modifier,
         colors = ButtonDefaults.colors(
             containerColor = if (active) TelTvYellow else Color.White.copy(alpha = 0.15f),
             focusedContainerColor = if (active) Color(0xFFFFD54F) else Color.White,
@@ -246,6 +261,7 @@ private fun TransportTogglePill(
         Spacer(Modifier.width(if (compact) 6.dp else 8.dp))
         Text(
             text = "$name: ${if (active) "ON" else "OFF"}",
+            style = if (compact) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge,
             fontWeight = FontWeight.Bold,
             maxLines = 1,
         )
@@ -281,12 +297,18 @@ private fun ControlButton(
     contentDescription: String,
     onClick: () -> Unit,
     large: Boolean = false,
+    compact: Boolean = false,
     active: Boolean = false,
     enabled: Boolean = true,
     iconTint: Color? = null,
     modifier: Modifier = Modifier
 ) {
-    val size = if (large) 72.dp else 52.dp
+    val size = when {
+        compact && large -> 60.dp
+        compact -> 46.dp
+        large -> 72.dp
+        else -> 52.dp
+    }
     var isFocused by remember { mutableStateOf(false) }
 
     IconButton(
