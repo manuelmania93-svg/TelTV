@@ -62,7 +62,8 @@ fun PlaybackControlsOverlay(
     onSkipForward: () -> Unit,
     onPlayPrevious: (() -> Unit)? = null,
     onPlayNext: (() -> Unit)? = null,
-    onShuffleEpisode: (() -> Unit)? = null,
+    shuffleEnabled: Boolean = false,
+    onToggleShuffle: (() -> Unit)? = null,
     onOpenTracks: () -> Unit,
     onCycleAspectRatio: () -> Unit,
     onOpenExternal: (() -> Unit)?,
@@ -77,9 +78,12 @@ fun PlaybackControlsOverlay(
     playPauseModifier: Modifier = Modifier
 ) {
     val cleanTitle = remember(title) { MediaTitleCleaner.clean(title) }
-    // Keep the full row, including Autoplay, visible on smaller landscape displays.
-    val transportGap = if (onShuffleEpisode == null) 32.dp else
-        ((LocalConfiguration.current.screenWidthDp - 610) / 6).coerceIn(6, 32).dp
+    // Leave room for two matching toggle pills on phones and smaller landscape emulators.
+    val screenWidth = LocalConfiguration.current.screenWidthDp
+    val compactTransport = onToggleShuffle != null && screenWidth < 800
+    val sidePadding = if (compactTransport) 20.dp else 48.dp
+    val transportGap = if (onToggleShuffle == null) 32.dp else
+        ((screenWidth - (if (compactTransport) 550 else 680)) / 6).coerceIn(6, 32).dp
 
     AnimatedVisibility(visible = visible, enter = fadeIn(), exit = fadeOut()) {
         Box(
@@ -96,7 +100,7 @@ fun PlaybackControlsOverlay(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
                     .fillMaxWidth()
-                    .padding(horizontal = 48.dp, vertical = 28.dp)
+                    .padding(horizontal = sidePadding, vertical = 28.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -202,34 +206,49 @@ fun PlaybackControlsOverlay(
                             onClick = onPlayNext
                         )
                     }
-                    if (onShuffleEpisode != null) {
+                    if (onToggleShuffle != null) {
                         Spacer(Modifier.width(transportGap))
-                        ControlButton(
-                            icon = Icons.Filled.Shuffle,
-                            contentDescription = "Shuffle random episode",
-                            onClick = onShuffleEpisode
+                        TransportTogglePill(
+                            name = "Shuffle", icon = Icons.Filled.Shuffle,
+                            active = shuffleEnabled, compact = compactTransport, onClick = onToggleShuffle,
                         )
                     }
                     Spacer(Modifier.width(transportGap))
-                    Button(
-                        onClick = onToggleAutoPlay,
-                        colors = ButtonDefaults.colors(
-                            containerColor = if (autoPlayNext) TelTvYellow else Color.White.copy(alpha = 0.15f),
-                            focusedContainerColor = if (autoPlayNext) Color(0xFFFFD54F) else Color.White,
-                            contentColor = if (autoPlayNext) Color.Black else Color.White,
-                            focusedContentColor = Color.Black
-                        )
-                    ) {
-                        Icon(Icons.Filled.PlaylistPlay, contentDescription = null)
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = if (autoPlayNext) "Autoplay: ON" else "Autoplay: OFF",
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
+                    TransportTogglePill(
+                        name = "Autoplay", icon = Icons.Filled.PlaylistPlay,
+                        active = autoPlayNext, compact = compactTransport, onClick = onToggleAutoPlay,
+                    )
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun TransportTogglePill(
+    name: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    active: Boolean,
+    compact: Boolean,
+    onClick: () -> Unit,
+) {
+    Button(
+        onClick = onClick,
+        colors = ButtonDefaults.colors(
+            containerColor = if (active) TelTvYellow else Color.White.copy(alpha = 0.15f),
+            focusedContainerColor = if (active) Color(0xFFFFD54F) else Color.White,
+            contentColor = if (active) Color.Black else Color.White,
+            focusedContentColor = Color.Black,
+        ),
+        contentPadding = if (compact) PaddingValues(horizontal = 10.dp, vertical = 6.dp) else ButtonDefaults.ContentPadding,
+    ) {
+        Icon(icon, contentDescription = null, modifier = if (compact) Modifier.size(18.dp) else Modifier)
+        Spacer(Modifier.width(if (compact) 6.dp else 8.dp))
+        Text(
+            text = "$name: ${if (active) "ON" else "OFF"}",
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+        )
     }
 }
 

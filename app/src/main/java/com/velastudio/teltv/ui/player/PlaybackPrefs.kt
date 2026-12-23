@@ -21,6 +21,7 @@ class PlaybackPrefs(private val context: Context) {
         val KEY_SKIP_MS = longPreferencesKey("skip_increment_ms")
         val KEY_ASPECT_RATIO_4X3 = intPreferencesKey("aspect_ratio_4x3")
         val KEY_AUTOPLAY = booleanPreferencesKey("autoplay_enabled")
+        private val KEY_SHUFFLE = booleanPreferencesKey("shuffle_enabled")
         val KEY_DIALOGUE_BOOST = booleanPreferencesKey("dialogue_boost")
         val KEY_FAST_MODE = booleanPreferencesKey("fast_mode_enabled")
         val KEY_SHOW_PINNED = booleanPreferencesKey("show_pinned_videos")
@@ -70,6 +71,14 @@ class PlaybackPrefs(private val context: Context) {
 
     suspend fun setAutoPlayEnabled(enabled: Boolean) {
         context.playbackDataStore.edit { it[KEY_AUTOPLAY] = enabled }
+    }
+
+    val shuffleEnabled: Flow<Boolean> = context.playbackDataStore.data.map {
+        it[KEY_SHUFFLE] ?: false
+    }
+
+    suspend fun setShuffleEnabled(enabled: Boolean) {
+        context.playbackDataStore.edit { it[KEY_SHUFFLE] = enabled }
     }
 
     val skipIncrementMs: Flow<Long> = context.playbackDataStore.data.map {

@@ -4,6 +4,10 @@ import android.content.pm.ActivityInfo
 import android.os.ParcelFileDescriptor
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
@@ -20,50 +24,67 @@ import org.junit.runner.RunWith
 class PlayerShuffleControlsTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
-    @Test fun dpadReachesShuffleBetweenNextAndAutoplayAndActivatesOnlyShuffle() {
+    @Test fun dpadTogglesShuffleInBothDirectionsWithoutAdvancingOrChangingAutoplay() {
         compose.activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
         compose.waitForIdle()
-        var shuffled = 0
+        var toggledShuffle = 0
         var toggledAutoplay = 0
         var next = 0
-        compose.setContent { PlayerOverlay({ shuffled++ }, { toggledAutoplay++ }, { next++ }) }
+        compose.setContent {
+            PlayerOverlay(true, { toggledShuffle++ }, { toggledAutoplay++ }, { next++ })
+        }
         val nextButton = compose.onNodeWithContentDescription("Next Episode")
-        val shuffle = compose.onNodeWithContentDescription("Shuffle random episode")
+        val shuffleOff = compose.onNodeWithText("Shuffle: OFF")
+        val shuffleOn = compose.onNodeWithText("Shuffle: ON")
         val autoplay = compose.onNodeWithText("Autoplay: ON")
         nextButton.assertIsDisplayed().performSemanticsAction(SemanticsActions.RequestFocus) { it() }
-        nextButton.performKeyInput { keyDown(Key.DirectionRight); keyUp(Key.DirectionRight) }
-        shuffle.assertIsDisplayed().assertIsFocused()
+        nextButton.press(Key.DirectionRight)
+        shuffleOff.assertIsDisplayed().assertIsFocused()
+        capture("player-shuffle-off.png")
+        shuffleOff.press(Key.DirectionCenter)
+        shuffleOn.assertIsDisplayed().assertIsFocused()
+        shuffleOn.press(Key.DirectionRight)
+        autoplay.assertIsDisplayed().assertIsFocused()
+        capture("player-shuffle-on.png")
+        autoplay.press(Key.DirectionLeft)
+        shuffleOn.assertIsFocused().press(Key.DirectionCenter)
+        shuffleOff.assertIsDisplayed().assertIsFocused()
+        compose.runOnIdle {
+            assertEquals(2, toggledShuffle)
+            assertEquals(0, next)
+            assertEquals(0, toggledAutoplay)
+        }
+    }
+
+    @Test fun doesNotOfferShuffleWithoutATelegramFolder() {
+        compose.setContent { PlayerOverlay(false, {}, {}, {}) }
+        compose.onNodeWithText("Shuffle:", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("Autoplay: ON").assertExists()
+    }
+
+    private fun SemanticsNodeInteraction.press(key: Key) = performKeyInput { keyDown(key); keyUp(key) }
+
+    private fun capture(filename: String) {
         compose.waitForIdle()
         InstrumentationRegistry.getInstrumentation().waitForIdleSync()
         Thread.sleep(250)
         val pfd = InstrumentationRegistry.getInstrumentation().uiAutomation
-            .executeShellCommand("screencap -p /sdcard/Download/player-folder-shuffle.png")
+            .executeShellCommand("screencap -p /sdcard/Download/$filename")
         ParcelFileDescriptor.AutoCloseInputStream(pfd).use { it.readBytes() }
-        shuffle.performKeyInput { keyDown(Key.DirectionCenter); keyUp(Key.DirectionCenter) }
-        compose.runOnIdle {
-            assertEquals(1, shuffled)
-            assertEquals(0, next)
-            assertEquals(0, toggledAutoplay)
-        }
-        shuffle.performKeyInput { keyDown(Key.DirectionRight); keyUp(Key.DirectionRight) }
-        autoplay.assertIsDisplayed().assertIsFocused()
-    }
-
-    @Test fun doesNotOfferShuffleWithoutAFolderCallback() {
-        compose.setContent { PlayerOverlay(null, {}, {}) }
-        compose.onNodeWithContentDescription("Shuffle random episode").assertDoesNotExist()
-        compose.onNodeWithText("Autoplay: ON").assertExists()
     }
 
     @Composable
-    private fun PlayerOverlay(shuffle: (() -> Unit)?, autoPlay: () -> Unit, next: () -> Unit) {
+    private fun PlayerOverlay(canShuffle: Boolean, shuffleToggled: () -> Unit, autoPlay: () -> Unit, next: () -> Unit) {
+        var shuffle by remember { mutableStateOf(false) }
         androidx.tv.material3.MaterialTheme {
             PlaybackControlsOverlay(
                 title = "A Telegram episode", isPlaying = true, currentPositionMs = 1_000L,
                 durationMs = 50_000L, skipIncrementMs = 10_000L, visible = true,
                 onPlayPause = {}, onSkipBack = {}, onSkipForward = {}, onPlayPrevious = {},
-                onPlayNext = next, onShuffleEpisode = shuffle, onOpenTracks = {},
-                onCycleAspectRatio = {}, onOpenExternal = null, autoPlayNext = true, onToggleAutoPlay = autoPlay,
+                onPlayNext = next, shuffleEnabled = shuffle,
+                onToggleShuffle = if (canShuffle) {{ shuffle = !shuffle; shuffleToggled() }} else null,
+                onOpenTracks = {}, onCycleAspectRatio = {}, onOpenExternal = null,
+                autoPlayNext = true, onToggleAutoPlay = autoPlay,
             )
         }
     }

@@ -54,7 +54,9 @@ fun PlayerScreen(
     nextTitle: String? = null,
     onPlayPrevious: (() -> Unit)? = null,
     onPlayNext: (() -> Unit)? = null,
-    onShuffleEpisode: (() -> Unit)? = null,
+    nextEpisodePending: Boolean = false,
+    shuffleEnabled: Boolean = false,
+    onToggleShuffle: (() -> Unit)? = null,
     autoPlayByDefault: Boolean = false,
     syncKey: String? = null,
     favoriteMediaId: String? = null,
@@ -91,7 +93,8 @@ fun PlayerScreen(
     var currentPositionMs by remember { mutableStateOf(resumePositionMs) }
     val latestOnPositionUpdate by rememberUpdatedState(onPositionUpdate)
     val latestOnPlayNext by rememberUpdatedState(onPlayNext)
-    val latestNextTitle by rememberUpdatedState(nextTitle)
+    val latestNextPending by rememberUpdatedState(nextEpisodePending)
+    var awaitingNextAtEnd by remember(fileId, directUri) { mutableStateOf(false) }
     val latestOnPlaybackEnded by rememberUpdatedState(onPlaybackEnded)
     val latestForeground by rememberUpdatedState(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
     var foreground by remember { mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) }
@@ -189,6 +192,15 @@ fun PlayerScreen(
     var autoPlayNext by remember { mutableStateOf(true) }
     LaunchedEffect(savedAutoPlay) {
         autoPlayNext = savedAutoPlay
+    }
+    // A small folder can require one page fetch. If the video ends during that fetch,
+    // wait for its result instead of leaving the player or falling back to ordered playback.
+    LaunchedEffect(awaitingNextAtEnd, nextEpisodePending, foreground, autoPlayNext) {
+        if (awaitingNextAtEnd && !nextEpisodePending && foreground) {
+            awaitingNextAtEnd = false
+            val next = latestOnPlayNext
+            if (autoPlayNext && !autoPlayCancelled && next != null) next() else latestOnPlaybackEnded()
+        }
     }
     val savedAspect4x3 by prefs.aspectRatio4x3.collectAsState(initial = 0)
     var isCurrentVideo4x3 by remember { mutableStateOf(false) }
@@ -565,14 +577,16 @@ fun PlayerScreen(
             }
             override fun onPlaybackStateChanged(playbackState: Int) {
                 isBuffering = playbackState == Player.STATE_BUFFERING
-                if (playbackState == Player.STATE_ENDED) {
+                if (playbackState != Player.STATE_ENDED) {
+                    awaitingNextAtEnd = false
+                } else if (latestForeground) {
+                    showAutoPlayOverlay = false
                     val next = latestOnPlayNext
-                    if (latestForeground && autoPlayNext && !autoPlayCancelled && next != null && latestNextTitle != null) {
-                        showAutoPlayOverlay = false
-                        next()
-                    } else if (latestForeground) {
-                        showAutoPlayOverlay = false
-                        latestOnPlaybackEnded()
+                    when {
+                        !autoPlayNext || autoPlayCancelled -> latestOnPlaybackEnded()
+                        next != null -> next()
+                        latestNextPending -> awaitingNextAtEnd = true
+                        else -> latestOnPlaybackEnded()
                     }
                 }
             }
@@ -928,7 +942,8 @@ fun PlayerScreen(
             onSkipForward = { seekRelative(forward = true) },
             onPlayPrevious = onPlayPrevious,
             onPlayNext = onPlayNext,
-            onShuffleEpisode = onShuffleEpisode,
+            shuffleEnabled = shuffleEnabled,
+            onToggleShuffle = onToggleShuffle,
             onOpenTracks = { showTrackSelector = true },
             isFavorite = isFavorite == true,
             favoriteEnabled = isFavorite != null && !favoriteBusy,
