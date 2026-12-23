@@ -88,6 +88,19 @@ class ChannelVideoRepository(
         }
     }
 
+    /** A one-off folder shuffle. Use the local index, with at most one fetch if it has no alternative. */
+    internal suspend fun findRandomFolderEpisode(current: TelegramEpisodeKey): VideoIndexEntity? {
+        suspend fun pick() = videoIndexDao.getRandomInChannel(current.chatId, current.messageId)
+        pick()?.let { return it }
+        // Don't make a large or slow Telegram folder block the remote/player indefinitely.
+        kotlinx.coroutines.withTimeoutOrNull(4_000L) {
+            lockFor(current.chatId).withLock {
+                if (pick() == null) loadOlderPage(current.chatId, forceContinue = false)
+            }
+        }
+        return pick()
+    }
+
     /** Load one page toward older posts. The caller must hold the channel lock. */
     private suspend fun loadOlderPage(chatId: Long, forceContinue: Boolean) {
         val state = syncStateDao.get(chatId) ?: ChannelSyncStateEntity(chatId = chatId)
@@ -228,6 +241,19 @@ class ChannelVideoRepository(
                 if (done || stalled) return@withLock
                 kotlinx.coroutines.delay(120)
             }
+        }
+    }
+}
+
+/** The chat ID includes the virtual topic ID for Telegram forum folders. */
+internal data class TelegramEpisodeKey private constructor(val chatId: Long, val messageId: Long) {
+    companion object {
+        fun parse(mediaId: String): TelegramEpisodeKey? {
+            if (!mediaId.startsWith("tg:")) return null
+            val parts = mediaId.split(':', limit = 3)
+            val chatId = parts.getOrNull(1)?.toLongOrNull()?.takeIf { it != 0L } ?: return null
+            val messageId = parts.getOrNull(2)?.toLongOrNull()?.takeIf { it > 0L } ?: return null
+            return TelegramEpisodeKey(chatId, messageId)
         }
     }
 }

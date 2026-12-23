@@ -237,6 +237,16 @@ interface VideoIndexDao {
     @Query("SELECT * FROM video_index WHERE chatId = :chatId AND messageId < :currentMessageId ORDER BY messageId DESC LIMIT 1")
     suspend fun getPreviousInChannel(chatId: Long, currentMessageId: Long): VideoIndexEntity?
 
+    // Let SQLite choose the ID, then fetch just that one row instead of materializing the folder.
+    @Query("""
+        SELECT * FROM video_index WHERE mediaId = (
+            SELECT mediaId FROM video_index
+            WHERE chatId = :chatId AND messageId != :currentMessageId
+            ORDER BY RANDOM() LIMIT 1
+        )
+    """)
+    suspend fun getRandomInChannel(chatId: Long, currentMessageId: Long): VideoIndexEntity?
+
     /** Shifts all existing positions down to make room for new items prepended at the top. */
     @Query("UPDATE video_index SET position = position + :shift WHERE chatId = :chatId")
     suspend fun shiftPositions(chatId: Long, shift: Int)
@@ -313,6 +323,9 @@ interface PlaylistDao {
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun addItem(item: PlaylistItemEntity)
+
+    @Query("SELECT position FROM playlist_items WHERE playlistId = :playlistId AND mediaId = :mediaId")
+    suspend fun getItemPosition(playlistId: Long, mediaId: String): Int?
 
     @Query("SELECT COALESCE(MAX(position), -1) + 1 FROM playlist_items WHERE playlistId = :playlistId")
     suspend fun nextPosition(playlistId: Long): Int
