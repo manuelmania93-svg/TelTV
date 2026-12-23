@@ -24,7 +24,7 @@ class FolderShuffleEpisodeTest {
     private val origin = requireNotNull(TelegramEpisodeKey.parse(current.mediaId))
 
     @Test fun selectsOnlyOtherVideosFromTheCurrentTopic() = runBlocking {
-        database().use { db ->
+        withDatabase { db ->
             val allowed = listOf(episode(topic, 90), episode(topic, 120))
             db.videoIndexDao().insertAll(allowed + listOf(current, episode(siblingTopic, 95), episode(-1001234567890L, 130)))
             val repo = repository(db) { _, _, _ -> error("Must use the already indexed folder") }
@@ -36,7 +36,7 @@ class FolderShuffleEpisodeTest {
     }
 
     @Test fun oneEpisodeInThisTopicDoesNotReplayOrUseTheSiblingTopic() = runBlocking {
-        database().use { db ->
+        withDatabase { db ->
             db.videoIndexDao().insertAll(listOf(current, episode(siblingTopic, 95)))
             db.channelSyncStateDao().upsert(ChannelSyncStateEntity(chatId = topic, fullyLoaded = true))
             val repo = repository(db) { _, _, _ -> error("Fully indexed folder must not need a fetch") }
@@ -45,7 +45,7 @@ class FolderShuffleEpisodeTest {
     }
 
     @Test fun uncachedCurrentVideoUsesOnePageOfItsOwnTopic() = runBlocking {
-        database().use { db ->
+        withDatabase { db ->
             val alternative = episode(topic, 90)
             db.videoIndexDao().insertAll(listOf(episode(siblingTopic, 95)))
             val requests = mutableListOf<Pair<Long, Long>>()
@@ -74,9 +74,16 @@ class FolderShuffleEpisodeTest {
         thumbnailFileId = null, streamUrl = "tdlib://file/$id", addedAtEpochSec = 0L,
     )
 
-    private fun database() = Room.inMemoryDatabaseBuilder(
-        InstrumentationRegistry.getInstrumentation().targetContext, TelTvDatabase::class.java,
-    ).build()
+    private suspend fun withDatabase(test: suspend (TelTvDatabase) -> Unit) {
+        val db = Room.inMemoryDatabaseBuilder(
+            InstrumentationRegistry.getInstrumentation().targetContext, TelTvDatabase::class.java,
+        ).build()
+        try {
+            test(db)
+        } finally {
+            db.close()
+        }
+    }
 
     private fun repository(db: TelTvDatabase, fetch: suspend (Long, Long, Int) -> VideoMessagesResult) =
         ChannelVideoRepository(fetch, db.videoIndexDao(), db.channelSyncStateDao(),
