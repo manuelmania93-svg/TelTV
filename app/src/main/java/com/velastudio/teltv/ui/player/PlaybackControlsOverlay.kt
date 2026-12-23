@@ -20,6 +20,7 @@ import androidx.compose.material.icons.filled.Forward5
 import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Replay30
@@ -34,6 +35,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import com.velastudio.teltv.ui.theme.TelTvYellow
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.tv.material3.IconButtonDefaults
 import androidx.tv.material3.ButtonDefaults
@@ -60,6 +62,7 @@ fun PlaybackControlsOverlay(
     onSkipForward: () -> Unit,
     onPlayPrevious: (() -> Unit)? = null,
     onPlayNext: (() -> Unit)? = null,
+    onShuffleEpisode: (() -> Unit)? = null,
     onOpenTracks: () -> Unit,
     onCycleAspectRatio: () -> Unit,
     onOpenExternal: (() -> Unit)?,
@@ -74,6 +77,9 @@ fun PlaybackControlsOverlay(
     playPauseModifier: Modifier = Modifier
 ) {
     val cleanTitle = remember(title) { MediaTitleCleaner.clean(title) }
+    // Keep the full row, including Autoplay, visible on smaller landscape displays.
+    val transportGap = if (onShuffleEpisode == null) 32.dp else
+        ((LocalConfiguration.current.screenWidthDp - 610) / 6).coerceIn(6, 32).dp
 
     AnimatedVisibility(visible = visible, enter = fadeIn(), exit = fadeOut()) {
         Box(
@@ -157,7 +163,7 @@ fun PlaybackControlsOverlay(
                             contentDescription = "Previous Episode",
                             onClick = onPlayPrevious
                         )
-                        Spacer(Modifier.width(32.dp))
+                        Spacer(Modifier.width(transportGap))
                     }
                     ControlButton(
                         icon = when {
@@ -169,7 +175,7 @@ fun PlaybackControlsOverlay(
                         contentDescription = "Skip back ${com.velastudio.teltv.player.SeekSteps.label(skipIncrementMs)}",
                         onClick = onSkipBack
                     )
-                    Spacer(Modifier.width(32.dp))
+                    Spacer(Modifier.width(transportGap))
                     ControlButton(
                         icon = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                         contentDescription = if (isPlaying) "Pause" else "Play",
@@ -177,7 +183,7 @@ fun PlaybackControlsOverlay(
                         large = true,
                         modifier = playPauseModifier
                     )
-                    Spacer(Modifier.width(32.dp))
+                    Spacer(Modifier.width(transportGap))
                     ControlButton(
                         icon = when {
                             skipIncrementMs >= 60_000 -> Icons.Filled.FastForward
@@ -189,14 +195,22 @@ fun PlaybackControlsOverlay(
                         onClick = onSkipForward
                     )
                     if (onPlayNext != null) {
-                        Spacer(Modifier.width(32.dp))
+                        Spacer(Modifier.width(transportGap))
                         ControlButton(
                             icon = Icons.Filled.SkipNext,
                             contentDescription = "Next Episode",
                             onClick = onPlayNext
                         )
                     }
-                    Spacer(Modifier.width(32.dp))
+                    if (onShuffleEpisode != null) {
+                        Spacer(Modifier.width(transportGap))
+                        ControlButton(
+                            icon = Icons.Filled.Shuffle,
+                            contentDescription = "Shuffle random episode",
+                            onClick = onShuffleEpisode
+                        )
+                    }
+                    Spacer(Modifier.width(transportGap))
                     Button(
                         onClick = onToggleAutoPlay,
                         colors = ButtonDefaults.colors(

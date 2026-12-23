@@ -26,6 +26,7 @@ import com.velastudio.teltv.data.local.WatchStateEntity
 import com.velastudio.teltv.data.local.PlaylistEntity
 import com.velastudio.teltv.data.local.PlaylistItemEntity
 import com.velastudio.teltv.data.model.MediaItem
+import com.velastudio.teltv.data.repository.TelegramEpisodeKey
 import com.velastudio.teltv.telegram.ThumbnailLoader
 import com.velastudio.teltv.ui.browse.BrowseScreen
 import com.velastudio.teltv.ui.home.ContinueWatchingEntry
@@ -802,13 +803,14 @@ class MainActivity : ComponentActivity() {
                         // Saveable so a process-death back-stack restore comes back with the episode
                         // the chain actually reached, not the route's original argument.
                         var currentMediaId by rememberSaveable(initialMediaId) { mutableStateOf(initialMediaId) }
-                        // True only after prev/next inside a live session (plain remember on purpose:
+                        // True only after an episode transition inside a live session (plain remember on purpose:
                         // a process-death restore must NOT count as a transition, so the restored
                         // episode resumes at its stored position).
                         var arrivedViaTransition by remember { mutableStateOf(false) }
-                        val playlistId = backStackEntry.arguments
-                            ?.takeIf { it.containsKey("playlistId") }
-                            ?.getString("playlistId")?.toLongOrNull()
+                        val initialPlaylistId = backStackEntry.arguments?.getString("playlistId")?.toLongOrNull()
+                        // A shuffle outside the playlist continues from the selected video's Telegram folder.
+                        var shuffledIntoFolder by rememberSaveable(initialMediaId, initialPlaylistId) { mutableStateOf(false) }
+                        val playlistId = initialPlaylistId.takeUnless { shuffledIntoFolder }
                         val passedShowName = backStackEntry.arguments
                             ?.takeIf { it.containsKey("showName") }
                             ?.getString("showName")
@@ -869,8 +871,7 @@ class MainActivity : ComponentActivity() {
                             val dao = app.database.videoIndexDao()
                             if (playlistId != null) {
                                 val playlistDao = app.database.playlistDao()
-                                val curPos = playlistDao.getItems(playlistId)
-                                    .firstOrNull { it.mediaId == adjacencyMediaId }?.position ?: -1
+                                val curPos = playlistDao.getItemPosition(playlistId, adjacencyMediaId) ?: -1
                                 nextEntity = playlistDao.nextItem(playlistId, curPos)?.let { dao.getByMediaId(it.mediaId) }
                                 prevEntity = playlistDao.previousItem(playlistId, curPos)?.let { dao.getByMediaId(it.mediaId) }
                             } else {
@@ -882,14 +883,15 @@ class MainActivity : ComponentActivity() {
                             }
                         }
 
-                        var finalShowName by remember { mutableStateOf(passedShowName) }
-                        LaunchedEffect(playlistId) {
+                        var finalShowName by remember(passedShowName, playlistId) { mutableStateOf(passedShowName) }
+                        LaunchedEffect(playlistId, passedShowName) {
                             if (passedShowName == null && playlistId != null) {
                                 finalShowName = app.database.playlistDao().getById(playlistId)?.name
                             }
                         }
                         val playbackMediaId = resolvedPlaybackId
                         val playbackTitle = resolvedPlaybackTitle
+                        val shuffleKey = remember(playbackMediaId) { TelegramEpisodeKey.parse(playbackMediaId) }
                         val nextForPlayback = nextEntity.takeIf { playbackMediaId == adjacencyMediaId }
                         val previousForPlayback = prevEntity.takeIf { playbackMediaId == adjacencyMediaId }
                         val searchTitle = if (finalShowName != null && !title.contains(finalShowName ?: "", ignoreCase = true)) "$finalShowName $title" else title
@@ -905,6 +907,45 @@ class MainActivity : ComponentActivity() {
                             }
                         } else {
                             key(playbackMediaId) {
+                                val playerScope = rememberCoroutineScope()
+                                var shuffleBusy by remember { mutableStateOf(false) }
+                                fun isActivePlayback() = currentMediaId == playbackMediaId &&
+                                    navController.currentBackStackEntry == backStackEntry &&
+                                    backStackEntry.lifecycle.currentState == androidx.lifecycle.Lifecycle.State.RESUMED
+
+                                val shuffleEpisode: (() -> Unit)? = shuffleKey?.let { source ->
+                                    {
+                                        if (!shuffleBusy && isActivePlayback()) {
+                                            shuffleBusy = true
+                                            playerScope.launch {
+                                                try {
+                                                    val picked = app.channelVideoRepository.findRandomFolderEpisode(source)
+                                                    val leavesPlaylist = picked != null && playlistId != null &&
+                                                        app.database.playlistDao().getItemPosition(playlistId, picked.mediaId) == null
+                                                    if (isActivePlayback()) {
+                                                        if (picked == null) {
+                                                            android.widget.Toast.makeText(app, "No other episodes found in this folder", android.widget.Toast.LENGTH_SHORT).show()
+                                                        } else {
+                                                            if (leavesPlaylist) shuffledIntoFolder = true
+                                                            arrivedViaTransition = true
+                                                            currentMediaId = picked.mediaId
+                                                        }
+                                                    }
+                                                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                                    throw cancelled
+                                                } catch (error: Exception) {
+                                                    Timber.w(error, "Could not shuffle Telegram episode")
+                                                    if (isActivePlayback()) {
+                                                        android.widget.Toast.makeText(app, "Couldn't shuffle episodes. Try again.", android.widget.Toast.LENGTH_SHORT).show()
+                                                    }
+                                                } finally {
+                                                    shuffleBusy = false
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
                             PlayerScreen(
                             fileId = fileId,
                             directUri = null,
@@ -931,6 +972,7 @@ class MainActivity : ComponentActivity() {
                                     }
                                 }
                             },
+                            onShuffleEpisode = shuffleEpisode,
                             onPositionUpdate = { positionMs, durationMs ->
                                 val savedMediaId = playbackMediaId
                                 val savedTitle = playbackTitle
