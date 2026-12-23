@@ -878,8 +878,7 @@ class MainActivity : ComponentActivity() {
                                 nextEntity = com.velastudio.teltv.util.findNextFolderEpisode(
                                     cur, dao, app.channelVideoRepository::refreshNewest,
                                 )
-                                // Previous retains its existing behavior; only forward playback changes.
-                                prevEntity = com.velastudio.teltv.util.HybridEpisodeMatcher.findPrevious(cur, dao)
+                                prevEntity = app.channelVideoRepository.findPreviousFolderEpisode(cur)
                             }
                         }
 

@@ -27,7 +27,7 @@ import kotlinx.coroutines.sync.withLock
  *    big the channel is.
  * 2. Never make the person wait on Telegram before they see anything. Reopening a channel paints
  *    instantly from whatever's already cached in [VideoIndexDao] (from a previous visit), while
- *    [ensureNextPage] fetches further/newer pages from TDLib in the background and Room's own
+ *    [ensureNextPage] fetches older pages from TDLib in the background and Room's own
  *    invalidation mechanism pushes the new rows into the already-visible PagingSource.
  *
  * A per-channel [Mutex] stops the "user scrolls fast, fires five overlapping fetches for the same
@@ -73,57 +73,72 @@ class ChannelVideoRepository(
     suspend fun ensureNextPage(chatId: Long, forceContinue: Boolean = false) {
         val lock = lockFor(chatId)
         if (lock.isLocked) return
-        lock.withLock {
-            val state = syncStateDao.get(chatId) ?: ChannelSyncStateEntity(chatId = chatId)
-            if (state.fullyLoaded && !forceContinue) return@withLock
+        lock.withLock { loadOlderPage(chatId, forceContinue) }
+    }
 
-            val page = try {
-                fetchPage(chatId, state.oldestLoadedMessageId, deviceProfile.pageSize)
-            } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                Timber.w(error, "Failed to synchronize videos for chatId=%d", chatId)
-                return@withLock
-            }
-            val fetched = page.items
-            if (fetched.isEmpty()) {
-                if (page.nextFromMessageId == 0L) {
-                    syncStateDao.upsert(
-                        state.copy(
-                            fullyLoaded = true,
-                            lastSyncedEpochSec = System.currentTimeMillis() / 1000
-                        )
-                    )
-                } else if (page.nextFromMessageId != state.oldestLoadedMessageId) {
-                    syncStateDao.upsert(
-                        state.copy(
-                            oldestLoadedMessageId = page.nextFromMessageId,
-                            lastSyncedEpochSec = System.currentTimeMillis() / 1000
-                        )
-                    )
-                }
-                return@withLock
-            }
-
-            val newItems = fetched.filter { videoIndexDao.getByMediaId(it.id) == null }
-            if (newItems.isNotEmpty()) {
-                val startPosition = state.itemCount
-                val entities = newItems.mapIndexed { i, item ->
-                    item.toEntity(chatId = chatId, position = startPosition + i)
-                }
-                videoIndexDao.insertAll(entities)
-            }
-
-            val nextCursor = if (page.nextFromMessageId != 0L) page.nextFromMessageId else (fetched.minOfOrNull { it.id.substringAfterLast(':').toLongOrNull() ?: 0L } ?: 0L)
-            syncStateDao.upsert(
-                state.copy(
-                    oldestLoadedMessageId = if (nextCursor > 0L) nextCursor else state.oldestLoadedMessageId,
-                    itemCount = state.itemCount + newItems.size,
-                    fullyLoaded = page.nextFromMessageId == 0L && fetched.isEmpty(),
-                    lastSyncedEpochSec = System.currentTimeMillis() / 1000
-                )
-            )
+    /** Previous in the same Telegram channel or topic, moving toward older posts. */
+    internal suspend fun findPreviousFolderEpisode(current: VideoIndexEntity): VideoIndexEntity? {
+        val chatId = current.chatId
+        videoIndexDao.getPreviousInChannel(chatId, current.messageId)?.let { return it }
+        return lockFor(chatId).withLock {
+            // Wait for an in-flight import, then avoid another request if it filled the gap.
+            videoIndexDao.getPreviousInChannel(chatId, current.messageId)?.let { return@withLock it }
+            loadOlderPage(chatId, forceContinue = false)
+            videoIndexDao.getPreviousInChannel(chatId, current.messageId)
         }
+    }
+
+    /** Load one page toward older posts. The caller must hold the channel lock. */
+    private suspend fun loadOlderPage(chatId: Long, forceContinue: Boolean) {
+        val state = syncStateDao.get(chatId) ?: ChannelSyncStateEntity(chatId = chatId)
+        if (state.fullyLoaded && !forceContinue) return
+
+        val page = try {
+            fetchPage(chatId, state.oldestLoadedMessageId, deviceProfile.pageSize)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            Timber.w(error, "Failed to synchronize videos for chatId=%d", chatId)
+            return
+        }
+        val fetched = page.items
+        if (fetched.isEmpty()) {
+            if (page.nextFromMessageId == 0L) {
+                syncStateDao.upsert(
+                    state.copy(
+                        fullyLoaded = true,
+                        lastSyncedEpochSec = System.currentTimeMillis() / 1000
+                    )
+                )
+            } else if (page.nextFromMessageId != state.oldestLoadedMessageId) {
+                syncStateDao.upsert(
+                    state.copy(
+                        oldestLoadedMessageId = page.nextFromMessageId,
+                        lastSyncedEpochSec = System.currentTimeMillis() / 1000
+                    )
+                )
+            }
+            return
+        }
+
+        val newItems = fetched.filter { videoIndexDao.getByMediaId(it.id) == null }
+        if (newItems.isNotEmpty()) {
+            val startPosition = state.itemCount
+            val entities = newItems.mapIndexed { i, item ->
+                item.toEntity(chatId = chatId, position = startPosition + i)
+            }
+            videoIndexDao.insertAll(entities)
+        }
+
+        val nextCursor = if (page.nextFromMessageId != 0L) page.nextFromMessageId else (fetched.minOfOrNull { it.id.substringAfterLast(':').toLongOrNull() ?: 0L } ?: 0L)
+        syncStateDao.upsert(
+            state.copy(
+                oldestLoadedMessageId = if (nextCursor > 0L) nextCursor else state.oldestLoadedMessageId,
+                itemCount = state.itemCount + newItems.size,
+                fullyLoaded = page.nextFromMessageId == 0L && fetched.isEmpty(),
+                lastSyncedEpochSec = System.currentTimeMillis() / 1000
+            )
+        )
     }
 
     /**
