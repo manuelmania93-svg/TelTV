@@ -88,7 +88,7 @@ class ChannelVideoRepository(
         }
     }
 
-    /** A one-off folder shuffle. Use the local index, with at most one fetch if it has no alternative. */
+    /** Pick another episode from the same folder index, with at most one fetch if it has no alternative. */
     internal suspend fun findRandomFolderEpisode(current: TelegramEpisodeKey): VideoIndexEntity? {
         suspend fun pick() = videoIndexDao.getRandomInChannel(current.chatId, current.messageId)
         pick()?.let { return it }
